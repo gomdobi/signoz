@@ -50,11 +50,25 @@ dc=(docker compose --ansi never --progress plain -f /app/signoz/deploy/foundry/p
 
 ## 최종 확인 요약
 
-- 2026-10-29 배포 확인: 203·204 모두 SigNoZ `v0.148.0`, foundryctl `v0.4.0`이다. 공식 최신 Collector / migrator는 기존과 같은 `v0.144.15`다. ClickHouse / ClickHouse Keeper `25.12.5`, SQLite 및 기존 `/data` bind mount를 유지했다.
-- 이번 작업 브랜치는 로컬 `codex/upgrade-signoz-v0.148.0-20261029`, 서버 각각 `codex/upgrade-signoz-v0.148.0-203-20261029`, `codex/upgrade-signoz-v0.148.0-204-20261029`다. 기존 미커밋 변경을 보존했다. 사용자가 이번 로컬 업그레이드 변경의 커밋·main 병합·원격 main 푸시를 별도로 승인했다. 이번 작업 파일만 대상으로 하며 과거 작업의 Git 승인을 재사용하지 않는다. 이전 10월 26일 작업은 커밋 `87018c84d9`로 main 병합·원격 푸시까지 완료했다.
+- 2026-11-02 배포 확인: 203·204 모두 SigNoZ `v0.148.1`, foundryctl `v0.4.0`, Collector / migrator `v0.144.15`다. ClickHouse / ClickHouse Keeper `25.12.5`, SQLite 및 기존 `/data` bind mount를 유지했다.
+- 이번 작업 브랜치는 로컬 `codex/upgrade-signoz-v0.148.1-20261102`, 서버 각각 `codex/upgrade-signoz-v0.148.1-203-20261102`, `codex/upgrade-signoz-v0.148.1-204-20261102`다. 기존 미커밋 변경을 보존했다. 사용자는 이번 로컬 업그레이드 변경의 커밋·main 병합·원격 푸시를 지시했다. 이전 10월 29일 작업은 커밋 `770dc5f556`로 main 병합·원격 푸시까지 완료했다.
 - `sayis`는 기존 사용자 승인대로 `default`와 동일한 권한을 유지한다. 양쪽 실제 `SHOW GRANTS`의 동등성과 배포 전후 불변을 확인했다. 오래된 SELECT 전용 문구·casting을 현재 운영 정책에 맞췄으며, 서버의 활성 ClickHouse 설정과 권한은 변경하지 않았다.
 - 204의 기존 복제 오류 6건은 2026-09-08 별도 승인 작업으로 정리됐다. 2026-09-09에는 해당 작업 보관본 107MB만 사용자 지시로 영구 삭제했다.
 - 아래 수치와 상태는 각 작업 당시 실행 결과다. 문서 갱신 자체를 서버 재검증이나 재배포로 보지 않는다.
+
+## 2026-11-02 203·204 Docker 업그레이드
+
+- 사용자 지시로 SigNoZ `v0.148.0` → `v0.148.1`을 순차 적용했다. 공식 최신 Foundry `v0.4.0`과 Collector / migrator `v0.144.15`는 유지했다. Collector 버전이 동일하므로 기존 migrator를 재실행하지 않았고 기존 컨테이너의 종료 코드 `0`을 확인했다. 공식 릴리즈: https://github.com/SigNoz/signoz/releases/tag/v0.148.1.
+- 공식 변경은 라우팅 정책·알림 채널 연결 권한 검사, 알림 설정 화면과 웹훅 인증 UI, 트레이스 워터폴·플레임그래프의 JSON 속성 읽기 등이다. 필수 `signoz_traces.signoz_index_v3.attributes` 컬럼이 양쪽에 `JSON(max_dynamic_paths=0)`으로 존재함을 변경 전에 직접 확인했다. UI 기능 자체를 전수 시험했다고 해석하지 않는다. 근거: https://github.com/SigNoz/signoz/pull/13274.
+- SQLite 자동 마이그레이션 **140번**이 양쪽에 적용됐다. 알림 라우팅 정책과 알림 채널 연결·해제에 대한 역할 권한을 보완하며, 각 서버의 라우팅 정책 권한 tuple 11개를 확인했다. `Down` 원복은 구현되지 않으므로 이미지 교체만으로 DB를 원복할 수 없다. 근거: https://github.com/SigNoz/signoz/blob/v0.148.1/pkg/sqlmigration/140_add_route_policy_tuples.go.
+- root 전용 변경 전 보관본: 203 `/app/signoz-runtime/upgrade-v0.148.1-DMC6Ho`, 204 `/app/signoz-runtime/upgrade-v0.148.1-BXGjbL`. 기존 Foundry 파일·바이너리·유효 Compose·Git patch·컨테이너 상태·실제 Collector 설정·권한·replica 경로·테이블 UUID/engine·변경 전 로그 및 정지 상태 SQLite 전체 복사본을 보관했다. 204 override도 포함한다. SQLite 원본/복사본의 파일 해시 일치와 양쪽 `quick_check=ok`를 확인했다. ClickHouse 전체 데이터 백업은 아니다.
+- Foundry v0.4.0으로 생성한 ingester·OpAMP·Keeper·ClickHouse functions 설정은 기존 파일과 바이트 단위로 동일했다. ClickHouse 설정은 필드 순서 외 기존 활성 설정과 동일하며 활성 파일은 보존했다. 유효 Compose의 변경은 SigNoZ 이미지 하나뿐이다. 이미지 RepoDigest는 양쪽 `sha256:a7d1a968a1f7f65c518106150ac05424ca8e91c52d7076077dfce034980e9c34`이다. 로컬 casting SHA-256은 `70931901ff390752027d58580df67574921c73c19372424829bab7ffc1e5011e`이다.
+- 공식 GenAI 매핑 정의는 v0.148.0과 v0.148.1에서 동일하며, LLM 13개·Agent 5개·Tool 6개 및 각 공식 source가 양쪽 실제 Collector 설정에 있는 것을 v0.148.1 공식 정의와 직접 대조했다. `sayis` 권한도 배포 전후 동일하며 `default`와 동등하다.
+- 203 정지 요청 `09:42:44` → API·Collector health 확인 `09:43:08`, 204 정지 요청 `09:43:42` → API·Collector health 및 실제 수집 설정 확인 `09:44:09`(KST). 기존 Collector는 양쪽 종료 코드 `137`, `OOMKilled=false`였고 기존 SigNoZ는 양쪽 `0`으로 종료됐다. 중단 중 실제 미수집량은 미확인이다.
+- 203은 health 확인 직후 OpAMP가 임시 `nop` 파이프라인을 전달해 첫 설정 대조가 실패했다. 추가 재시작 없이 정상 수집 파이프라인과 공식 매핑이 복원된 것을 확인하고 `09:43:32` 검증을 완료했다. 204부터는 기존과 일치하는 실제 수집 설정의 복원까지 확인한 뒤 ready로 기록했다. health 응답만으로 수집 복원을 단정하지 않는다.
+- 최종 검증에서 API `v0.148.1`·health `ok`, SQLite `quick_check=ok`, replica readonly·session expired·대기열·대기열 오류·최대 지연은 양쪽 0이었다. 기존 ClickHouse·Keeper·migrator·다른 서비스의 컨테이너 ID/시작 시각·재시작 횟수, 기존 mount·테이블 UUID/engine·replica 경로·204 override는 동일했다. Collector 컨테이너 ID와 실제 설정도 유지됐다.
+- health 확인 이후 신규 실적재: 203 메트릭 `51,906` / 트레이스 `104`건(`09:43:32`), 204 메트릭 `141` / 트레이스 `1`건(`09:44:14`). 확인된 Collector 메트릭·트레이스 수신 거부와 전송 실패 카운터는 0이며, 203 로그 관련 카운터도 0이다. 204에서는 로그 관련 시계열이 없어 로그 유입 성공을 주장하지 않는다.
+- 203의 기존 `Notify for alerts failed`는 배포 전 30분 동안 162건이었다. ready 이후 짧은 검증 구간에는 SigNoZ·Collector ERROR가 없었지만 이 오류의 해결 여부는 확인하지 않았다. 204도 같은 짧은 검증 구간 ERROR는 0이었다. 알림 설정은 변경하지 않았다.
 
 ## 2026-10-29 203·204 Docker 업그레이드
 
