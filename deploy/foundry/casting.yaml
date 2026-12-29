@@ -8,15 +8,15 @@ spec:
     mode: docker
   signoz:
     spec:
-      image: signoz/signoz:v0.148.1
-      version: v0.148.1
+      image: signoz/signoz:v0.157.2
+      version: v0.157.2
       env:
         SIGNOZ_ALERTMANAGER_PROVIDER: signoz
         SIGNOZ_TOKENIZER_JWT_SECRET: secret
   ingester:
     spec:
-      image: signoz/signoz-otel-collector:v0.144.15
-      version: v0.144.15
+      image: signoz/signoz-otel-collector:v0.166.1
+      version: v0.166.1
       env:
         OTEL_RESOURCE_ATTRIBUTES: host.name=signoz-host,os.type=linux
         LOW_CARDINAL_EXCEPTION_GROUPING: "false"
@@ -80,6 +80,19 @@ spec:
                   cache_read: signoz.gen_ai.usage.cache_read.input_tokens.cost
                   cache_write: signoz.gen_ai.usage.cache_write.input_tokens.cost
                   total: signoz.gen_ai.usage.tokens.cost
+              signozlogsnormalizer: {}
+              filter/drop_stale:
+                error_mode: ignore
+                logs:
+                  log_record:
+                    - time_unix_nano != 0 and time < Now() - Duration("360h")
+                    - time_unix_nano == 0 and observed_time_unix_nano != 0 and observed_time < Now() - Duration("360h")
+                metrics:
+                  datapoint:
+                    - time_unix_nano != 0 and time < Now() - Duration("360h")
+                traces:
+                  span:
+                    - start_time_unix_nano != 0 and start_time < Now() - Duration("360h")
               batch:
                 send_batch_size: 50000
                 send_batch_max_size: 55000
@@ -152,19 +165,19 @@ spec:
               pipelines:
                 traces:
                   receivers: [otlp]
-                  processors: [signozspanmetrics/delta, signozspanmapper, signozllmpricing, batch]
+                  processors: [signozspanmetrics/delta, signozspanmapper, signozllmpricing, filter/drop_stale, batch]
                   exporters: [clickhousetraces, metadataexporter, signozmeter]
                 metrics:
                   receivers: [otlp]
-                  processors: [batch]
+                  processors: [filter/drop_stale, batch]
                   exporters: [signozclickhousemetrics, metadataexporter, signozmeter, prometheus]
                 metrics/prometheus:
                   receivers: [prometheus]
-                  processors: [batch]
+                  processors: [filter/drop_stale, batch]
                   exporters: [signozclickhousemetrics, metadataexporter, signozmeter, prometheus]
                 logs:
                   receivers: [otlp]
-                  processors: [batch]
+                  processors: [signozlogsnormalizer, filter/drop_stale, batch]
                   exporters: [clickhouselogsexporter, metadataexporter, signozmeter]
                 metrics/meter:
                   receivers: [signozmeter]

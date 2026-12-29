@@ -22,13 +22,15 @@ SigNoZ/signoz upstream 릴리즈 태그 -> gomdobi/signoz main
 공식 릴리즈 점검 시 호스트 상세 메트릭 그래프 오른쪽 빈 공간의 개선 여부도 추적한다. 2026-11-04 확인 당시 60초 수집·60초 집계에서 조회 종료 시각이 분 단위로 잘리고 집계값은 구간 시작 시각에 표시됐다. 공식 릴리즈 노트·관련 이슈·조회 및 표시 코드를 확인하고, 수정 여부가 불명확하면 미확인으로 보고한다. 관련 설명: https://github.com/SigNoz/signoz/pull/13165. 이 PR은 부분 집계 표시 개선이며 해당 빈 공간의 해결을 확인한 근거는 아니다.
 
 1. 공식 릴리즈와 기존 casting/실행 버전을 비교한다. SSH 별칭·적용값, Git 변경 상태, `/data` mount를 확인한다.
+   - [SigNoz Upgrade Path Tool](https://signoz.io/upgrade-path/)에서 **각 서버의 현재 버전과 목표 버전**을 입력해 필수 경유 버전을 확인한다. 단계별 가이드를 읽고 정식 태그를 확정한다. 경유 버전부터 목표 버전까지 각 버전마다 2~7번을 수행한다.
+   - 변경 전 `system.replication_queue`의 DB·테이블·작업 종류·파트 이름과 예외를 남긴다. 그래야 기동 후 재시도 횟수가 초기화돼도 기존 오류와 새 오류를 구분할 수 있다.
    - 2026-09-28 별도 승인으로 203·204 모두 ClickHouse Keeper로 전환했다. 204 전용 override도 Keeper 서비스명을 사용하며, 과거 ZooKeeper casting으로 덮어쓰지 않는다.
 2. 기존 변경을 보존하고 이번 작업 브랜치에서 casting 버전 및 공식 업그레이드 가이드가 요구하는 설정을 반영한다. 변경 전 Foundry 파일·유효 Compose·Git patch·컨테이너 상태를 root 전용 `/app/signoz-runtime/upgrade-<버전>-XXXXXX`에 보관한다. 204 override도 보관한다.
 3. 이미지를 미리 pull하고 기존 Foundry 명령으로 재생성한다. 유효 Compose와 생성 설정에서 승인된 이미지·필수 설정 외 변경이 있으면 배포하지 않는다. Foundry 갱신이 필요하면 기존 바이너리를 보관하고 공식 설치 스크립트의 버전·경로를 명시한다.
 4. `ingester`와 `signoz-signoz-0`을 정지하고 `/data/sayit-sqlite`를 보관한다. SQLite `PRAGMA quick_check`를 확인한다.
 5. SigNoZ만 변경되면 migrator를 재실행하지 않는다. Collector/migrator가 변경되면 공식 migrator를 재생성하고 종료 코드 `0`을 확인한다. 실패하면 후속 기동을 중단하고 오류를 보고한다.
 6. `signoz-signoz-0`과 `ingester`를 기동한다. ClickHouse·Keeper/ZooKeeper는 변경 대상으로 승인되지 않는 한 재생성하거나 재시작하지 않는다.
-7. 버전·health·재시작 횟수·실제 메트릭/트레이스 유입과 기존 mount·204 override 유지 여부만 확인하고 결과를 기록한다. 커밋·푸시·병합은 별도 지시에 따른다.
+7. 버전과 health, 재시작 횟수, SQLite 마이그레이션과 무결성, ClickHouse 마이그레이션과 복제 상태, mount와 204 override를 확인한다. OpAMP가 정상 설정을 전달한 뒤 메트릭·트레이스·로그의 신규 적재를 각각 확인한다. 입력이 없는 신호는 검증 범위를 명시한다. 커밋·푸시·병합은 별도 지시에 따른다.
 
 원격 명령은 승인된 sudo 셸에서 아래 Compose 배열을 공통으로 사용한다. `git`과 `foundryctl`도 기존 root 소유 `/app/signoz`에서 실행하며, 매번 실행 계정이나 인증 방식을 바꾸지 않는다.
 
@@ -48,15 +50,61 @@ dc=(docker compose --ansi never --progress plain -f /app/signoz/deploy/foundry/p
 "${dc[@]}" up -d --no-deps --pull never signoz-signoz-0 ingester
 ```
 
-아래 날짜별 기록은 과거 실행 증거이며 새로운 절차로 해석하지 않는다. 아래 전체 스택 배포 예시는 최초 설치용이며 반복 업그레이드에는 위 선택적 기동 절차를 사용한다.
+각 명령의 성공을 확인하고 다음 명령을 실행한다. 특히 migrator가 필요한 단계에서는 종료 코드가 0일 때만 SigNoZ와 ingester를 기동한다. 아래 전체 스택 배포 예시는 최초 설치용이다.
 
 ## 최종 확인 요약
 
-- 2026-11-02 배포 확인: 203·204 모두 SigNoZ `v0.148.1`, foundryctl `v0.4.0`, Collector / migrator `v0.144.15`다. ClickHouse / ClickHouse Keeper `25.12.5`, SQLite 및 기존 `/data` bind mount를 유지했다.
-- 이번 작업 브랜치는 로컬 `codex/upgrade-signoz-v0.148.1-20261102`, 서버 각각 `codex/upgrade-signoz-v0.148.1-203-20261102`, `codex/upgrade-signoz-v0.148.1-204-20261102`다. 기존 미커밋 변경을 보존했다. 사용자는 이번 로컬 업그레이드 변경의 커밋·main 병합·원격 푸시를 지시했다. 이전 10월 29일 작업은 커밋 `770dc5f556`로 main 병합·원격 푸시까지 완료했다.
-- `sayis`는 기존 사용자 승인대로 `default`와 동일한 권한을 유지한다. 양쪽 실제 `SHOW GRANTS`의 동등성과 배포 전후 불변을 확인했다. 오래된 SELECT 전용 문구·casting을 현재 운영 정책에 맞췄으며, 서버의 활성 ClickHouse 설정과 권한은 변경하지 않았다.
-- 204의 기존 복제 오류 6건은 2026-09-08 별도 승인 작업으로 정리됐다. 2026-09-09에는 해당 작업 보관본 107MB만 사용자 지시로 영구 삭제했다.
-- 아래 수치와 상태는 각 작업 당시 실행 결과다. 문서 갱신 자체를 서버 재검증이나 재배포로 보지 않는다.
+| 확인일(KST) | 203 | 204 |
+| --- | --- | --- |
+| 2026-12-28 순차 업그레이드 | SigNoz `v0.157.2`, Collector·migrator `v0.166.1` | 동일 |
+| 2026-12-28 신규 적재 | 메트릭·트레이스·로그 확인 | 메트릭·트레이스 확인. 신규 로그 0건 |
+| 2026-12-29 ClickHouse 복제 | 오류 0건, 변경 없음 | 기존 오류 9건 정리 후 0건 |
+
+두 서버 모두 foundryctl `v0.6.0`, ClickHouse·Keeper 이미지 `25.12.5`, SQLite를 사용한다. 서버별 설정과 확인 범위는 아래 작업 기록을 따른다. 시각은 KST 기준이다.
+
+## 2026-12-29 204 복제 오류 정리
+
+203은 복제 테이블 23개의 대기열·오류·최대 지연이 모두 0이었다. 204는 업그레이드 전 기록과 대조해 12월 1일과 4일에 발생한 동일한 `GET_PART` 오류 9건을 확인했다. 9월 8일에 처리한 6건과 구분한다.
+
+- 204에서 09:17:57에 SigNoz와 ingester 정지를 요청했다. 대상 6개 테이블의 병합을 멈추고 7개 파티션을 백업한 뒤 파티션별로 `DETACH`와 `ATTACH`를 실행했다. ClickHouse·Keeper는 계속 가동했다.
+- 병합 재개 전 5,331,509행과 데이터가 든 51개 파트의 행 수·크기·해시가 일치했다. 7개 파티션 모두 `CHECK TABLE`을 통과했다. 기존에 유실된 데이터의 양은 알 수 없다.
+- 09:18:53에 두 컨테이너를 다시 시작했다. 09:19:09에 OpAMP 연결과 수집기 준비를 확인했다. 09:20:13까지 관찰한 결과 복제 대기열과 오류는 0건, 최대 지연은 0초였다. CPU·메모리·네트워크 메트릭과 트레이스가 다시 적재됐다. 중단 구간의 미수집량은 미확인이다.
+
+[대상 파티션별 검증값과 백업 위치](CLICKHOUSE_DATA_STORAGE_RUNBOOK.md#2026-12-29-204-복제-오류-정리)를 참조한다.
+
+## 2026-12-28 Docker 순차 업그레이드
+
+203을 먼저 완료한 뒤 204에 같은 경로를 적용했다. [공식 경로](https://signoz.io/upgrade-path/)에서 확인한 필수 경유 버전은 `v0.150.0`, `v0.152.0`, `v0.156.0`이었다. 아래 SQLite 번호는 SigNoz가 기동 시 적용한 DB 마이그레이션의 마지막 ID다.
+
+| SigNoz | SQLite ID | 해당 단계에서 확인한 내용 |
+| --- | ---: | --- |
+| `v0.148.1` | 140 | 양쪽 시작 버전. Collector·migrator `v0.144.15`, foundryctl `v0.4.0` |
+| [v0.150.0](https://signoz.io/docs/operate/migration/upgrade-0-150/) | 147 | 알림 규칙 스키마 변경. Collector·migrator `v0.166.1` 적용, 양쪽 migrator 종료 코드 0 |
+| [v0.152.0](https://signoz.io/docs/operate/migration/upgrade-0-152/) | 150 | Saved Views v1 API 제거. 다음 단계에서 차단될 SQL 경고가 관찰되지 않음 |
+| [v0.156.0](https://signoz.io/docs/operate/migration/upgrade-0-156/) | 152 | 구형 조회·알림 채널 API 기본 비활성화. 메트릭·트레이스 신규 적재 확인 |
+| [v0.157.2](https://github.com/SigNoz/signoz/releases/tag/v0.157.2) | 156 | 최종 health 정상. 서버마다 SQLite 16건 적용, `quick_check=ok`, 마이그레이션 잠금 0건 |
+
+**구성 및 마이그레이션**
+
+- [Foundry v0.6.0](https://github.com/SigNoz/foundry/releases/tag/v0.6.0)으로 각 단계의 Compose를 생성했다. 첫 단계에서만 Collector 이미지가 변경돼 migrator를 한 번 실행했다. 최종 ClickHouse 마이그레이션 기록은 서버당 누적 131건으로 모두 `finished`이고 오류와 미완료 mutation은 0건이었다.
+- ClickHouse 설정에서 `allow_simdjson: 0`이 제거됐다. 기존 실행값이 0으로 남아 마지막 단계에서 서버별로 ClickHouse를 한 번 재시작한 뒤 `allow_simdjson=1`과 JSON 조회를 확인했다. Keeper는 재시작하지 않았다.
+- 기존 테이블 UUID·엔진과 복제 경로, `/data` 바인드 마운트, 204 전용 override가 유지됐다. `SHOW GRANTS`로 `sayis`와 `default` 권한이 서로 동등하고 변경 전후에도 동일함을 확인했다.
+- 두 서버의 원본 casting은 파일 크기가 다르다. 저장소는 204에서 사용한 구성 형식을 따랐다. 로컬에서 재생성한 `casting.yaml.lock`의 SHA-256은 양쪽과 동일한 `67e832a349d37099f452a0fca528b9216d48d25f44e3bd2c5e99bf429d1e00fc`다. 생성된 ingester·OpAMP·ClickHouse 설정도 양쪽과 일치했다. [버전별 Compose](generated-history/)는 비교용으로 보관한다.
+
+**수집 검증**
+
+- OpAMP 적용 후 로그 정규화와 15일 초과 데이터 필터, Uptime Kuma와 Collector 자체 수집, Prometheus 출력 포트 `8889`를 확인했다. GenAI 매핑 24개가 활성화됐고 Langfuse의 관측 유형·입력·출력 필드를 읽는 설정을 확인했다.
+- [로그 본문 이중 적재](https://signoz.io/guides/json-logs-migration/)는 기존 문자열 `body`와 JSON `body_v2`에 함께 쓴다. 203은 최종 기동 직후 확인한 신규 로그 61건 모두 두 열에 값이 있었다. 204는 작업 전 마지막 로그가 12월 24일 10:29:49였고 검증 중 새 로그가 없어 실제 이중 적재는 미확인이다.
+- 기동 중 OpAMP의 일시적인 연결 실패는 재연결로 해소됐다. 두 서버에서 쿼리 기록 디렉터리 생성과 라이선스 조회 오류가 기동 시 남았다. `queries.active` 파일 생성과 서비스 준비 후 정상 수집을 확인했다. 호스트 상세 그래프 오른쪽 공백의 개선 여부는 미확인이다.
+
+**업그레이드 백업**
+
+| 서버 | 서버 작업 브랜치 | 서버 내 보관 위치 |
+| --- | --- | --- |
+| 203 | `codex/upgrade-signoz-v0.157.2-203-20261228` | `/app/signoz-runtime/upgrade-v0.157.2-oBbsFc` |
+| 204 | `codex/upgrade-signoz-v0.157.2-204-20261228` | `/app/signoz-runtime/upgrade-v0.157.2-EPTIEx` |
+
+배포 전 설정·바이너리·Git 변경·유효 Compose와 단계별 정지 상태 SQLite 복사본(`<대상 버전>/pre-sqlite`)을 보관했다. 204에는 전용 override도 포함했다. ClickHouse는 스키마와 권한 등을 기록했으며 전체 데이터를 백업하지 않았다. 이전 이미지로만 교체하면 이미 적용된 DB 변경이 남는다.
 
 ## 2026-11-02 203·204 Docker 업그레이드
 
@@ -367,7 +415,11 @@ dc=(docker compose --ansi never --progress plain -f /app/signoz/deploy/foundry/p
 
 ### `deploy/foundry/pours/deployment/ingester/ingester.yaml`
 
-- SigNoZ `v0.143.0`부터 공식 AI 프로세서 `signozspanmapper`, `signozllmpricing`의 정의와 traces pipeline 항목을 포함한다. 순서는 `signozspanmetrics/delta → signozspanmapper → signozllmpricing → batch`다. OpAMP는 설정 내용을 관리하지만 pipeline 목록에 자동 추가하지 않는다.
+- Collector `v0.166.1`의 실제 처리 순서를 아래와 같이 유지한다. OpAMP가 전달한 설정에서도 각 파이프라인에 프로세서가 연결됐는지 확인한다.
+  - `traces`는 `signozspanmetrics/delta → signozspanmapper → signozllmpricing → filter/drop_stale → batch` 순서다.
+  - `logs`는 `signozlogsnormalizer → filter/drop_stale → batch` 순서다.
+  - `metrics`와 `metrics/prometheus`는 `filter/drop_stale → batch`, `metrics/meter`는 `batch/meter`를 사용한다.
+- `filter/drop_stale`은 수집 시각보다 360시간 넘게 오래된 데이터를 제외한다. 메트릭은 데이터 포인트 시각, 트레이스는 스팬 시작 시각, 로그는 이벤트 시각을 사용한다. 로그 이벤트 시각이 0이면 관측 시각을 사용한다. 이 규칙은 ClickHouse에 이미 저장된 데이터의 TTL을 변경하지 않는다.
 - `receivers.prometheus.config.scrape_configs`에 `job_name: uptime-kuma`가 있어야 한다.
 - `uptime-kuma` scrape job은 아래 값을 유지해야 한다.
   - `metrics_path: /metrics`
@@ -381,10 +433,10 @@ dc=(docker compose --ansi never --progress plain -f /app/signoz/deploy/foundry/p
 - `service.pipelines.metrics.exporters`에 `prometheus`가 있어야 한다.
 - `service.pipelines.metrics/prometheus.exporters`에 `prometheus`가 있어야 한다.
 
-### v0.143.0 필수 변경
+### v0.143.0 도입 당시 변경 이력
 
 - 공식 안내: https://signoz.io/docs/operate/migration/upgrade-0-143/
-- Foundry `v0.3.0`으로 위 프로세서를 포함한 설정을 생성한다. 기존 custom traces processors 목록이 기본 목록을 대체하므로 casting 자체에 두 프로세서를 반영한다.
+- 당시 Foundry `v0.3.0`에서 사용자 지정 traces 프로세서 목록이 기본 목록을 대체해 casting에 `signozspanmapper`와 `signozllmpricing`을 추가했다.
 - Collector `v0.144.12`의 ClickHouse 트레이스 마이그레이션 `1017`은 AI 속성 13개와 존재 여부 컬럼·인덱스를 추가한다. 기존 공식 migrator 명령으로 처리하며 별도 수동 DDL을 추가하지 않는다.
 - 인증은 공식 기본 opaque provider를 따른다. 기존 JWT secret만으로 JWT provider가 선택되지 않으며, 업그레이드 후 사용자는 한 번 다시 로그인한다. JWT provider를 별도로 강제하지 않는다.
 
@@ -517,7 +569,8 @@ sudo docker compose \
 cd /app/signoz
 git log -1 --oneline
 git status --short
-curl -fsS http://127.0.0.1:8080/api/v1/version
+sudo docker exec signoz-signoz-0 ./signoz --version
+sudo docker inspect --format '{{.State.Health.Status}}' signoz-signoz-0
 sudo docker ps --format '{{.Names}} {{.Image}} {{.Status}}' | grep -E 'signoz|clickhouse|zookeeper|ingester'
 sudo docker network inspect signoz-network --format '{{range .Containers}}{{.Name}} {{end}}'
 sudo docker inspect signoz-telemetrystore-migrator --format '{{.State.Status}} {{.State.ExitCode}}'
@@ -539,11 +592,13 @@ sudo docker exec signoz-telemetrystore-clickhouse-0-0 \
   clickhouse-client --query "SELECT database, table, queue_size, is_readonly, is_session_expired, absolute_delay FROM system.replicas ORDER BY database, table"
 sudo docker exec signoz-telemetrystore-clickhouse-0-0 \
   clickhouse-client --query "SHOW GRANTS FOR sayis"
+sudo docker exec signoz-telemetrystore-clickhouse-0-0 \
+  clickhouse-client --query "SHOW GRANTS FOR default"
 ```
 
 확인 기준:
 
-- API 버전이 대상 SigNoZ 버전과 일치해야 한다.
+- 실행 중인 SigNoz 바이너리의 버전이 대상 버전과 일치해야 한다.
 - `signoz-signoz-0`는 healthy 상태여야 한다.
 - ClickHouse와 ClickHouse Keeper는 healthy 상태여야 한다.
 - ClickHouse 데이터 mount는 `bind /data/sayit-clickhouse /var/lib/clickhouse`여야 한다.
