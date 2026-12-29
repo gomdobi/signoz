@@ -242,6 +242,10 @@ sudo docker volume inspect signoz-clickhouse
 
 ## 복제 대기열의 유실 파트 반복 오류 정리
 
+현장 점검·조치 스크립트와 실행 예제는 [field-tools/README.md](field-tools/README.md)에 있다.
+점검용은 조회만 수행하며, 조치용은 기본 사전 확인·명시적 적용·백업·중단 후 재개를 지원한다.
+다중 replica 또는 복구 검사가 필요한 비어 있지 않은 격리본에는 자동 적용하지 않는다.
+
 2026-09-08의 204 처리 사례에 대한 재발 진단·작업 기준이다. 무조건 실행하는 초기화 절차가 아니다. 당시에는 정상 데이터가 남은 6개 파티션, replica 1개씩, readonly/session-expired `0`을 확인하고 사용자 승인으로 파티션을 재등록했다. 적용 대상과 전후 행 수는 [배포 메모](GOMDOBI_DEPLOY_NOTES.md)에 기록했다.
 
 ### 조회와 판정
